@@ -1,22 +1,19 @@
 import streamlit as st
 import pdfplumber
 import os
+import numpy as np
 from groq import Groq
 from sentence_transformers import SentenceTransformer
-import chromadb
 from dotenv import load_dotenv
 
 load_dotenv()
 
-# Initialize
 client = Groq(api_key=os.getenv("GROQ_API_KEY"))
 embedder = SentenceTransformer("all-MiniLM-L6-v2")
-chroma_client = chromadb.Client()
 
 st.title("📚 AI Research Assistant")
 st.subheader("Upload PDFs and ask questions from them!")
 
-# Simple text chunker
 def chunk_text(text, size=500, overlap=50):
     chunks = []
     start = 0
@@ -26,7 +23,14 @@ def chunk_text(text, size=500, overlap=50):
         start += size - overlap
     return chunks
 
-# Upload PDFs
+def find_similar_chunks(question, chunks, embeddings, top_k=3):
+    q_embedding = embedder.encode([question])[0]
+    similarities = np.dot(embeddings, q_embedding) / (
+        np.linalg.norm(embeddings, axis=1) * np.linalg.norm(q_embedding)
+    )
+    top_indices = np.argsort(similarities)[-top_k:][::-1]
+    return [chunks[i] for i in top_indices]
+
 uploaded_files = st.file_uploader(
     "Upload your PDF files",
     type="pdf",
@@ -35,8 +39,6 @@ uploaded_files = st.file_uploader(
 
 if uploaded_files:
     with st.spinner("Reading and processing PDFs..."):
-
-        # Extract text
         all_text = ""
         for file in uploaded_files:
             with pdfplumber.open(file) as pdf:
@@ -45,24 +47,12 @@ if uploaded_files:
                     if text:
                         all_text += text + "\n"
 
-        # Chunk text
         chunks = chunk_text(all_text)
-
-        # Create embeddings
-        embeddings = embedder.encode(chunks).tolist()
-
-        # Store in ChromaDB
-        collection = chroma_client.get_or_create_collection("docs")
-        collection.add(
-            documents=chunks,
-            embeddings=embeddings,
-            ids=[f"chunk_{i}" for i in range(len(chunks))]
-        )
+        embeddings = embedder.encode(chunks)
 
         st.success(f"✅ {len(uploaded_files)} PDF(s) processed!")
         st.info(f"📄 Total chunks: {len(chunks)}")
 
-        # Question input
         st.markdown("### 💬 Ask a Question")
         question = st.text_input(
             "Type your question:",
@@ -71,16 +61,11 @@ if uploaded_files:
 
         if st.button("Get Answer") and question:
             with st.spinner("Searching and generating answer..."):
-
-                # Find relevant chunks
-                q_embedding = embedder.encode([question]).tolist()
-                results = collection.query(
-                    query_embeddings=q_embedding,
-                    n_results=3
+                relevant_chunks = find_similar_chunks(
+                    question, chunks, embeddings
                 )
-                context = "\n".join(results["documents"][0])
+                context = "\n".join(relevant_chunks)
 
-                # Ask Groq
                 response = client.chat.completions.create(
                     model="llama-3.1-8b-instant",
                     messages=[{
