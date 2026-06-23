@@ -1,8 +1,6 @@
 streamlit
 pdfplumber
-langchain
-langchain-community
-langchain-groq
-chromadb
+groq
 sentence-transformers
+numpy
 python-dotenv
